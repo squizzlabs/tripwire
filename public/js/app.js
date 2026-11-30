@@ -359,6 +359,7 @@ var options = new function() {
 	var localOverrides = ["grid"];
 	var localOptions = JSON.parse(localStorage.getItem("tripwire_options"));
 	var initialLoad = true;
+	var followStorageKey = "tripwire_follow_" + init.userID;
 	var saveTimer;
 	var voiceRestorePending = false;
 	var voiceHintDuration = 5000;
@@ -389,7 +390,12 @@ var options = new function() {
 
 	// Saves options in both cookie and database
 	this.save = function() {
-		var options = JSON.stringify(window.options.get());
+		try { sessionStorage.setItem(followStorageKey, String(this.buttons.follow === true)); } catch (error) {}
+		var savedOptions = window.options.get();
+		// Follow belongs to this tab, not the shared account preferences.
+		savedOptions.buttons = Object.assign({}, savedOptions.buttons);
+		delete savedOptions.buttons.follow;
+		var options = JSON.stringify(savedOptions);
 
 		localStorage.setItem("tripwire_options", options);
 
@@ -403,6 +409,10 @@ var options = new function() {
 
 	// Loads options via passed object else cookie
 	this.load = function(data) {
+		var follow = this.buttons.follow;
+		if (initialLoad) {
+			try { follow = sessionStorage.getItem(followStorageKey) === "true"; } catch (error) {}
+		}
 		if (data && typeof(data) != "undefined") {
 			this.set(this, data);
 			if (data.chain && data.chain.nodeSpacing && !data.chain.nodeSpacingByRenderer) {
@@ -427,12 +437,8 @@ var options = new function() {
         this.bookmarks = bookmarkSettings.normalize(bookmarkSource && bookmarkSource.bookmarks);
         this.userID = init.userID;
 
-        // Saves reach local storage synchronously, but the server may still
-        // have an older follow value when the user immediately reloads.
-        if (initialLoad && localOptions && localOptions.userID == init.userID
-            && localOptions.buttons && typeof localOptions.buttons.follow === "boolean") {
-            this.buttons.follow = localOptions.buttons.follow;
-        }
+        // Ignore legacy follow values in server or shared browser preferences.
+        this.buttons.follow = follow;
         initialLoad = false;
 
 		// Only restore an explicitly saved opt-in; new users stay muted.
