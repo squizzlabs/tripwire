@@ -8353,13 +8353,128 @@ tripwire.editor = (function() {
 		COLOURS.forEach(function(token) {
 			var colour = resolve(token) || "#ccc";
 			$('<button type="button" class="rte-swatch"></button>')
-				.attr("title", "Text colour")
+				.attr("title", "Text color")
 				.css("background", colour)
 				.on("mousedown", function(e) {
 					e.preventDefault();
 					document.execCommand("foreColor", false, colour);
 				})
 				.appendTo($bar);
+		});
+
+		var hsv = [0, 100, 100];
+		var $colourButton = $('<button type="button" class="rte-btn rte-colour-toggle" title="Custom text color" aria-label="Custom text color" aria-haspopup="dialog" aria-expanded="false">A</button>')
+			.attr("aria-controls", id + "-colour").appendTo($bar);
+		var $picker = $('<dialog class="rte-colour-picker" aria-label="Custom text color">' +
+			'<h2 class="rte-colour-title">Text color</h2>' +
+			'<div class="rte-colour-wheel" aria-hidden="true"><span class="rte-colour-marker"></span></div>' +
+			'<label>Hue <input class="rte-colour-hue" type="range" min="0" max="360" value="0"></label>' +
+			'<label>Saturation <input class="rte-colour-saturation" type="range" min="0" max="100" value="100"></label>' +
+			'<label>Brightness <input class="rte-colour-value" type="range" min="0" max="100" value="100"></label>' +
+			'<label>Hex <input class="rte-colour-hex" type="text" value="#ff0000" maxlength="7" spellcheck="false" autocomplete="off" pattern="#[0-9a-fA-F]{6}"></label>' +
+			'<div class="rte-colour-actions"><span class="rte-colour-preview" aria-hidden="true"></span>' +
+			'<button type="button" class="rte-btn rte-colour-cancel">Cancel</button>' +
+			'<button type="button" class="rte-btn rte-colour-apply">Apply color</button></div></dialog>')
+			.attr("id", id + "-colour").appendTo($wrap);
+		var $wheel = $picker.find(".rte-colour-wheel");
+		var $hex = $picker.find(".rte-colour-hex");
+
+		function colourHex() {
+			var h = hsv[0] / 60, s = hsv[1] / 100, v = hsv[2] / 100;
+			return "#" + [5, 3, 1].map(function(n) {
+				var k = (n + h) % 6;
+				return Math.round(255 * v * (1 - s * Math.max(0, Math.min(k, 4 - k, 1)))).toString(16).padStart(2, "0");
+			}).join("");
+		}
+
+		function updatePicker() {
+			var colour = colourHex();
+			$hex.val(colour).attr("aria-invalid", "false");
+			$picker.find(".rte-colour-apply").prop("disabled", false);
+			$picker.find(".rte-colour-preview").css("background", colour);
+			$picker.find(".rte-colour-hue").val(hsv[0]);
+			$picker.find(".rte-colour-saturation").val(hsv[1]);
+			$picker.find(".rte-colour-value").val(hsv[2]);
+			$wheel.css("--wheel-brightness", hsv[2] / 100);
+			var angle = hsv[0] * Math.PI / 180;
+			$picker.find(".rte-colour-marker").css({
+				left: (50 + Math.sin(angle) * hsv[1] / 2) + "%",
+				top: (50 - Math.cos(angle) * hsv[1] / 2) + "%"
+			});
+		}
+
+		function closePicker() {
+			$picker[0].close();
+			$colourButton.attr("aria-expanded", "false").trigger("focus");
+		}
+
+		$colourButton.on("mousedown", rememberSelection).on("click", function() {
+			if ($picker[0].open) { closePicker(); return; }
+			rememberSelection();
+			updatePicker();
+			$picker[0].showModal();
+			$colourButton.attr("aria-expanded", "true");
+			$picker.find(".rte-colour-hue").trigger("focus");
+		});
+		$picker.on("cancel", function(e) {
+			e.preventDefault();
+			closePicker();
+		}).on("keydown", function(e) {
+			if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); closePicker(); }
+			if (e.key === "Tab") {
+				var $controls = $picker.find("input, button:not(:disabled)");
+				var first = $controls[0], last = $controls[$controls.length - 1];
+				if (e.shiftKey && e.target === first) { e.preventDefault(); last.focus(); }
+				else if (!e.shiftKey && e.target === last) { e.preventDefault(); first.focus(); }
+			}
+			if (e.key === "Enter" && e.target === $hex[0]) {
+				e.preventDefault(); $picker.find(".rte-colour-apply").trigger("click");
+			}
+		});
+		$picker.find('input[type="range"]').on("input", function() {
+			hsv = [Number($picker.find(".rte-colour-hue").val()), Number($picker.find(".rte-colour-saturation").val()), Number($picker.find(".rte-colour-value").val())];
+			updatePicker();
+		});
+		$hex.on("input", function() {
+			var valid = /^#[0-9a-f]{6}$/i.test(this.value);
+			$hex.attr("aria-invalid", String(!valid));
+			$picker.find(".rte-colour-apply").prop("disabled", !valid);
+			if (!valid) { return; }
+			var rgb = this.value.slice(1).match(/../g).map(function(c) { return parseInt(c, 16) / 255; });
+			var max = Math.max.apply(null, rgb), min = Math.min.apply(null, rgb), delta = max - min;
+			var hue = delta === 0 ? hsv[0] : max === rgb[0] ? (rgb[1] - rgb[2]) / delta : max === rgb[1] ? (rgb[2] - rgb[0]) / delta + 2 : (rgb[0] - rgb[1]) / delta + 4;
+			hsv = [delta === 0 ? hue : (hue * 60 + 360) % 360, max === 0 ? 0 : delta / max * 100, max * 100];
+			updatePicker();
+		});
+		function pickWheel(e) {
+			var rect = $wheel[0].getBoundingClientRect();
+			var x = (e.clientX - rect.left - rect.width / 2) / (rect.width / 2);
+			var y = (e.clientY - rect.top - rect.height / 2) / (rect.height / 2);
+			hsv[0] = (Math.atan2(x, -y) * 180 / Math.PI + 360) % 360;
+			hsv[1] = Math.min(1, Math.sqrt(x * x + y * y)) * 100;
+			updatePicker();
+		}
+		$wheel.on("pointerdown", function(e) {
+			if (e.originalEvent.button !== 0) { return; }
+			e.preventDefault();
+			this.setPointerCapture(e.originalEvent.pointerId);
+			pickWheel(e.originalEvent);
+		}).on("pointermove", function(e) {
+			if (this.hasPointerCapture(e.originalEvent.pointerId)) { pickWheel(e.originalEvent); }
+		});
+		$picker.find(".rte-colour-cancel").on("click", closePicker);
+		$picker.find(".rte-colour-apply").on("click", function() {
+			if (!/^#[0-9a-f]{6}$/i.test($hex.val())) { return; }
+			var colour = $hex.val();
+			closePicker();
+			// Focus first: focusing contenteditable can otherwise collapse the restored range.
+			var range = savedRange;
+			$area[0].focus();
+			savedRange = range;
+			restoreSelection();
+			document.execCommand("foreColor", false, colour);
+			$colourButton.css("border-bottom-color", colour);
+			rememberSelection();
 		});
 
 		// Paste as text unless it is already ours: pasting from a browser drags
