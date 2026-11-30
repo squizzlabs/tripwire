@@ -133,7 +133,8 @@ describe('Map follow recovery', function() {
         assert.deepEqual(navigations, [3]);
     });
 
-    it('keeps follow enabled for automatic jumps, initialization, and the same system', function() {
+    it('keeps follow enabled for automatic jumps, fresh entry, and the pilot system', function() {
+        context.defaultToTrackedSystem = true;
         context.stopFollowForNavigation(3, 'init');
         context.stopFollowForNavigation('1');
         context.tripwire.EVE(pilot(2));
@@ -141,6 +142,82 @@ describe('Map follow recovery', function() {
         assert.deepEqual(navigations, [2, 3]);
         assert.equal(context.options.buttons.follow, true);
         assert.equal(saves, 0);
+    });
+
+    it('turns follow off when opening a direct system link, including the pilot system', function() {
+        context.window.performance = {getEntriesByType: () => [{type: 'navigate'}]};
+        context.stopFollowForNavigation('1', 'init');
+        context.tripwire.EVE(pilot(2));
+        assert.equal(context.options.buttons.follow, false);
+        assert.equal(classes.has('active'), false);
+        assert.deepEqual(navigations, []);
+        assert.equal(saves, 1);
+    });
+
+    it('preserves enabled follow on reload but still pauses when browsing afterward', function() {
+        context.window.performance = {getEntriesByType: () => [{type: 'reload'}]};
+        context.stopFollowForNavigation('1', 'init');
+        assert.equal(context.options.buttons.follow, true);
+        assert.equal(classes.has('follow-paused'), false);
+        assert.equal(saves, 0);
+        context.tripwire.EVE(pilot(2));
+        assert.deepEqual(navigations, [2]);
+        context.tripwire.systemChange(3);
+        assert.equal(context.options.buttons.follow, false);
+    });
+
+    it('preserves disabled follow on reload', function() {
+        context.window.performance = {getEntriesByType: () => [{type: 'reload'}]};
+        context.options.buttons.follow = false;
+        context.stopFollowForNavigation('1', 'init');
+        context.tripwire.EVE(pilot(2));
+        assert.equal(context.options.buttons.follow, false);
+        assert.deepEqual(navigations, []);
+        assert.equal(saves, 0);
+    });
+
+    for (const follow of [true, false]) {
+        it('preserves follow=' + follow + ' when faction warfare refreshes before pilot tracking loads', function() {
+            context.window.performance = {getEntriesByType: () => [{type: 'reload'}]};
+            context.options.buttons.follow = follow;
+            context.tripwire.client.EVE = null;
+            context.stopFollowForNavigation('1', 'init');
+            let response;
+            context.$.ajax = () => ({done(callback) {
+                response = callback;
+                return {fail() {}};
+            }});
+            context._ = {isEqual: () => false};
+            context.console = {info() {}};
+            context.guidance = {jumpCostModifiers: [], clearCache() {}};
+            context.setInterval = () => 1;
+            vm.runInNewContext(readSource('fw'), context);
+            response([{solar_system_id: 30003856, occupier_faction_id: 500001}]);
+            assert.equal(context.options.buttons.follow, follow);
+            assert.equal(saves, 0);
+            context.tripwire.EVE(pilot(1));
+            response([{solar_system_id: 30003856, occupier_faction_id: 500002}]);
+            assert.equal(context.options.buttons.follow, follow);
+            assert.equal(saves, 0);
+        });
+    }
+
+    it('resumes follow when clicking the pilot system even if already viewing it', function() {
+        context.stopFollowForNavigation('1', 'init');
+        context.tripwire.systemChange('1');
+        assert.equal(context.options.buttons.follow, true);
+        assert.equal(classes.has('active'), true);
+        assert.equal(classes.has('follow-paused'), true);
+        context.tripwire.EVE(pilot(2));
+        assert.deepEqual(navigations, ['1', 2]);
+        assert.equal(saves, 2);
+    });
+
+    it('keeps follow paused when clicking the viewed system away from the pilot', function() {
+        context.tripwire.systemChange(3);
+        context.tripwire.systemChange(3);
+        assert.equal(context.options.buttons.follow, false);
+        assert.equal(saves, 1);
     });
 
     it('clears deferred navigation when tracking stops', function() {

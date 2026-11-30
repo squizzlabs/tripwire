@@ -358,6 +358,7 @@ if(init.masks) {
 var options = new function() {
 	var localOverrides = ["grid"];
 	var localOptions = JSON.parse(localStorage.getItem("tripwire_options"));
+	var initialLoad = true;
 	var saveTimer;
 	var voiceRestorePending = false;
 	var voiceHintDuration = 5000;
@@ -425,6 +426,14 @@ var options = new function() {
         var bookmarkSource = data || (localOptions && localOptions.userID == init.userID ? localOptions : null);
         this.bookmarks = bookmarkSettings.normalize(bookmarkSource && bookmarkSource.bookmarks);
         this.userID = init.userID;
+
+        // Saves reach local storage synchronously, but the server may still
+        // have an older follow value when the user immediately reloads.
+        if (initialLoad && localOptions && localOptions.userID == init.userID
+            && localOptions.buttons && typeof localOptions.buttons.follow === "boolean") {
+            this.buttons.follow = localOptions.buttons.follow;
+        }
+        initialLoad = false;
 
 		// Only restore an explicitly saved opt-in; new users stay muted.
 		var savedOptions = data || localOptions;
@@ -582,7 +591,7 @@ var options = new function() {
 		});
 
 		// Buttons
-		if (this.buttons.follow) $("#follow").addClass("active");
+		$("#follow").toggleClass("active", !!this.buttons.follow);
 		if (this.buttons.chainWidget.home) $("#home").addClass("active");
 		if (this.buttons.chainWidget.kspace) $("#k-space").addClass("active");
 		if (this.buttons.chainWidget.viewing) $("#show-viewing").addClass("active").attr("aria-pressed", "true");
@@ -1138,6 +1147,7 @@ $("#follow").click(function(e) {
 
 	$(this).removeClass("follow-paused");
 	options.buttons.follow = $(this).hasClass("active");
+	if (options.buttons.follow) flashFollowButton();
 	tripwire.EVE(tripwire.esi.characters[options.tracking.active], true);
 	options.save();
 })
@@ -4038,7 +4048,7 @@ var chain = new function() {
 		this.useRenderer(options.chain.renderer);
 		
 		var data = $.extend(true, {}, this.data);
-		data.map = $.extend(true, {}, data.rawMap);
+		data.map = $.extend(true, {}, pendingDrawData && pendingDrawData.map || data.rawMap);
 
 		this.draw(data);
 	}
@@ -4080,16 +4090,23 @@ var chain = new function() {
 	}
 	
 	var drawRetryTimer = null;
+	var pendingDrawData = null;
 
 	this.draw = function(data) {
 		var data = typeof(data) !== "undefined" ? data : {};
 		clearTimeout(drawRetryTimer);
+		if (pendingDrawData) {
+			// Partial updates must not discard the map waiting for its renderer.
+			data = Object.assign({}, pendingDrawData, data, {map: data.map || pendingDrawData.map});
+		}
 
 		// We need to make sure Google chart is ready and we have signature data for this system before we begin, otherwise delay
 		if (!this.renderer.ready() || (Object.keys(data.map||{}).length && !tripwire.client.signatures)) {
-			drawRetryTimer = setTimeout(function() { chain.draw(data) }, 100);
+			pendingDrawData = data;
+			drawRetryTimer = setTimeout(function() { chain.draw() }, 100);
 			return;
 		}
+		pendingDrawData = null;
 
 		if (data.map) {
 			this.drawing = true;
@@ -5422,17 +5439,39 @@ function shouldUseTrackedSystemAsInitialView(defaultPending, currentSystemID) {
     return defaultPending && currentSystemID !== null;
 }
 
-function stopFollowForNavigation(systemID, mode) {
-    if (mode === "init" || mode === "follow" || systemID == viewingSystemID) return;
-    defaultToTrackedSystem = false;
-    tripwire.pendingFollowSystemID = null;
-    if (!options.buttons.follow) return;
-    options.buttons.follow = false;
-    $("#follow").removeClass("active").addClass("follow-paused");
+function flashFollowButton() {
     clearTimeout(tripwire.followPauseTimer);
+    var button = $("#follow").removeClass("follow-paused");
+    // Restart the animation even when the previous state change is still flashing.
+    if (button[0]) void button[0].offsetWidth;
+    button.addClass("follow-paused");
     tripwire.followPauseTimer = setTimeout(function() {
         $("#follow").removeClass("follow-paused");
     }, 1600);
+}
+
+function stopFollowForNavigation(systemID, mode) {
+    if (mode === "follow" || mode === "refresh" || (mode === "init" && defaultToTrackedSystem)) return;
+    if (mode === "init" && window.performance) {
+        var navigation = window.performance.getEntriesByType && window.performance.getEntriesByType("navigation")[0];
+        if (navigation ? navigation.type === "reload"
+            : window.performance.navigation && window.performance.navigation.type === 1) return;
+    }
+    defaultToTrackedSystem = false;
+    tripwire.pendingFollowSystemID = null;
+    if (mode !== "init" && systemID == trackedSystemID(tripwire.client.EVE, tripwire.systems)) {
+        $("#follow").addClass("active");
+        if (!options.buttons.follow) {
+            options.buttons.follow = true;
+            flashFollowButton();
+            options.save();
+        }
+        return;
+    }
+    if (!options.buttons.follow) return;
+    options.buttons.follow = false;
+    $("#follow").removeClass("active");
+    flashFollowButton();
     options.save();
 }
 
@@ -8423,7 +8462,8 @@ function _FactionWarfare() {
 				console.info('Updating faction warfare status');
 				_this.data = data;
 				_this.parse(data);
-				tripwire.systemChange(viewingSystemID);
+				// Refreshing system information is not user navigation.
+				tripwire.systemChange(viewingSystemID, "refresh");
 				guidance.clearCache();
 			}
 		}).fail(function(xhr, status, error) {

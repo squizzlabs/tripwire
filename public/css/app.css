@@ -5834,22 +5834,17 @@ h4.chip,
 #topbar #follow.follow-paused { animation: follow-paused 1500ms ease-out; }
 
 @keyframes follow-paused {
-	0%, 40% {
-		color: var(--primary-foreground);
-		background-color: var(--primary);
-		box-shadow: 0 0 0 4px var(--primary);
+	0%, 40%, 100% {
+		opacity: 1;
 	}
-	20%, 65%, 100% {
-		color: var(--muted-foreground);
-		background-color: transparent;
-		box-shadow: 0 0 0 0 transparent;
+	20%, 65% {
+		opacity: 0.2;
 	}
 }
 
 @media (prefers-reduced-motion: reduce) {
 	#topbar #follow.follow-paused {
 		animation: none;
-		box-shadow: 0 0 0 3px var(--primary);
 	}
 }
 
