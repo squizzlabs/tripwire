@@ -1,7 +1,5 @@
 <?php
 // Version
-define('VERSION_TAG', '1.30.1');
-
 $gitDirectory = __DIR__ . '/.git';
 $headFile = $gitDirectory . '/HEAD';
 $gitHash = is_readable($headFile) ? trim((string) file_get_contents($headFile)) : '';
@@ -12,6 +10,7 @@ if (strpos($gitHash, 'ref: ') === 0) {
 }
 
 define('VERSION', preg_match('/^[0-9a-f]{40}$/i', $gitHash) ? substr($gitHash, 0, 7) : 'unknown');
+define('VERSION_TAG', 'zz-' . VERSION);
 
 function assetVersion($relativePath) {
 	static $versions = array();
